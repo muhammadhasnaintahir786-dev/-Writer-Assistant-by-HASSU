@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Writer Assistant</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Use Inter font family -->
+    <style>
+        /* Black and Red Dark Theme Styling */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0a0a0a; /* Deep Black background */
+        }
+        /* Custom scrollbar for dark mode */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1f2937; /* Dark track color */
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #dc2626; /* Red scrollbar handle */
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #ef4444; /* Brighter red on hover */
+        }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen p-4">
+
+    <!-- Card background is slightly lighter black, with red border -->
+    <div class="w-full max-w-2xl bg-zinc-900 shadow-2xl rounded-xl p-8 space-y-6 border border-red-600">
+        <h1 class="text-3xl font-extrabold text-white text-center">
+            AI Writer Assistant
+        </h1>
+        <p class="text-center text-gray-400">
+            Write a topic below, and let the AI generate a creative paragraph for you.
+        </p>
+
+        <!-- Input Area -->
+        <div>
+            <label for="userPrompt" class="block text-sm font-medium text-gray-300 mb-2">Your Topic/Prompt:</label>
+            <textarea
+                id="userPrompt"
+                rows="4"
+                placeholder="Enter your topic here, e.g., 'A short story about a robot who discovered music'"
+                class="w-full p-3 border border-red-600 bg-gray-800 text-white rounded-lg focus:ring-red-500 focus:border-red-500 transition duration-150 ease-in-out placeholder-gray-500"
+            ></textarea>
+        </div>
+
+        <!-- Action Button: Red theme -->
+        <button
+            onclick="generateContent()"
+            id="generateButton"
+            class="w-full flex items-center justify-center px-6 py-3 border border-transparent text-base font-medium rounded-lg shadow-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 focus:ring-offset-zinc-900 transition duration-200 ease-in-out disabled:opacity-50"
+        >
+            Generate Content
+        </button>
+
+        <!-- Output Area (Card): Deeper black background with red border -->
+        <div class="mt-8">
+            <h2 class="text-xl font-semibold text-gray-300 mb-3">AI Generated Content:</h2>
+            <div
+                id="outputArea"
+                class="min-h-[150px] p-4 border border-red-600 bg-zinc-950 rounded-lg text-gray-200 whitespace-pre-wrap transition duration-300 ease-in-out"
+            >
+                Generated AI content will appear here...
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Gemini API Call Logic ---
+        
+        // IMPORTANT: The API Key is automatically handled by the environment if left empty.
+        const apiKey = ""; 
+        const apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=";
+
+        /**
+         * Converts base64 to ArrayBuffer for audio handling. (Included as standard utility but not used for this text task)
+         */
+        function base64ToArrayBuffer(base64) {
+            const binaryString = atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        /**
+         * Exponential backoff implementation for API retries.
+         */
+        async function fetchWithRetry(url, options, retries = 3) {
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, options);
+                    if (response.status === 429 && i < retries - 1) {
+                        const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                        console.warn(`Rate limit hit (429). Retrying in ${delay / 1000}s...`);
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue;
+                    }
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+                    return response;
+                } catch (error) {
+                    if (i === retries - 1) throw error;
+                    const delay = Math.pow(2, i) * 1000 + Math.random() * 1000;
+                    console.error(`Fetch failed. Retrying in ${delay / 1000}s...`, error);
+                    await new Promise(resolve => setTimeout(resolve, delay));
+                }
+            }
+        }
+        
+        // Main function to call the Gemini API
+        async function generateContent() {
+            const prompt = document.getElementById('userPrompt').value.trim();
+            const outputArea = document.getElementById('outputArea');
+            const button = document.getElementById('generateButton');
+
+            if (!prompt) {
+                // Changed text color for dark mode
+                outputArea.innerHTML = `<span class="text-red-400 font-bold">Please enter a topic before generating content.</span>`;
+                return;
+            }
+
+            // 1. Disable button and show loading state
+            button.disabled = true;
+            button.innerHTML = `
+                <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Generating...
+            `;
+            outputArea.innerHTML = `<span class="text-gray-500 italic">Thinking up something creative...</span>`;
+            
+            // 2. Prepare API payload
+            const systemPrompt = "You are a creative writer AI. Write a concise, engaging, and original paragraph (about 50-70 words) based on the user's topic. Do not use markdown titles or headings.";
+
+            const payload = {
+                contents: [{ parts: [{ text: prompt }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            try {
+                // 3. Perform the API call
+                const response = await fetchWithRetry(apiUrl + apiKey, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                
+                const result = await response.json();
+                const text = result.candidates?.[0]?.content?.parts?.[0]?.text || "Could not generate content. Please try a different prompt.";
+                
+                // 4. Display result
+                outputArea.innerHTML = text;
+
+            } catch (error) {
+                console.error("API Call failed:", error);
+                outputArea.innerHTML = `<span class="text-red-400 font-bold">Error: Failed to connect to the AI service. (${error.message})</span>`;
+            } finally {
+                // 5. Reset button state
+                button.disabled = false;
+                button.innerHTML = 'Generate Content';
+            }
+        }
+    </script>
+</body>
+</html>
